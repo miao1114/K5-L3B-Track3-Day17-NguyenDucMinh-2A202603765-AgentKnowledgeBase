@@ -45,8 +45,70 @@ def heading_chunks(page: dict, max_chars: int = 2000) -> list[dict]:
         most ~max_chars, each piece keeping the same breadcrumb.
       * Chunk text = breadcrumb + "\\n\\n" + body. Use _chunk() to build the dict.
     """
-    # Part 2 — TODO: walk the lines, track the heading path, flush a chunk per section
-    raise NotImplementedError("TODO(Part 2): walk the lines, track the heading path, flush a chunk per section")
+    out: list[dict] = []
+    stack: list[tuple[int, str]] = []
+    buf: list[str] = []
+    in_code = False
+
+    def current_breadcrumb() -> str:
+        parts = [page["title"]] + [text for _, text in stack]
+        return " > ".join(parts)
+
+    def flush() -> None:
+        body = "\n".join(buf).strip()
+        buf.clear()
+        if not body:
+            return
+
+        bc = current_breadcrumb()
+        prefix = f"{bc}\n\n"
+        budget = max(max_chars - len(prefix), 200)
+
+        if len(body) <= budget:
+            out.append(_chunk(page, len(out), bc, prefix + body))
+            return
+
+        paragraphs = [p.strip() for p in re.split(r"\n\s*\n", body) if p.strip()]
+        piece: list[str] = []
+        piece_len = 0
+
+        for para in paragraphs:
+            sep = 2 if piece else 0
+            if piece and piece_len + sep + len(para) > budget:
+                out.append(_chunk(page, len(out), bc, prefix + "\n\n".join(piece)))
+                piece = [para]
+                piece_len = len(para)
+            else:
+                piece.append(para)
+                piece_len += sep + len(para)
+
+        if piece:
+            out.append(_chunk(page, len(out), bc, prefix + "\n\n".join(piece)))
+
+    for line in page["markdown"].splitlines():
+        if _FENCE.match(line.strip()):
+            in_code = not in_code
+            buf.append(line)
+            continue
+
+        if not in_code:
+            m = _HEADING.match(line)
+            if m:
+                flush()
+                level = len(m.group(1))
+                title = m.group(2).strip()
+                if level == 1:
+                    stack.clear()
+                else:
+                    while stack and stack[-1][0] >= level:
+                        stack.pop()
+                    stack.append((level, title))
+                continue
+
+        buf.append(line)
+
+    flush()
+    return out
 
 
 def _chunk(page: dict, i: int, breadcrumb: str, text: str) -> dict:
